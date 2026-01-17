@@ -1,0 +1,25 @@
+# Brechas y recomendaciones para alinear la API con los manuales SIRE
+
+Este estado recoge las diferencias detectadas entre la documentación oficial (`docs/manual-ventas-sire.pdf`, `docs/SIRE-ManualPracticoSOL_Complementar_0.pdf`) y los controladores/servicios Go existentes. Cada punto incluye la referencia al archivo Go afectado y una propuesta concreta.
+
+## 1. Validaciones de entrada (perTributario, numRuc, codLibro)
+- **Situación**: gran parte de los controladores de RVIE y RCE (ej. `VENTAS/controllers.ImportarReemplazoPropuesta`, `VENTAS/controllers.AceptarPropuestaRVIE`, `COMPRAS/controllers.ReemplazoPropuestaController`) sólo validan que `perTributario` no esté vacío, pero el manual exige formato `YYYYMM` y dígitos numéricos (códigos de error 1006‑1007). Lo mismo ocurre con parámetros como `numRuc` o `codCar` (error 1135‑1136) en rutas como `COMPRAS/controllers.EliminarComprobantePropuestaController`.
+- **Recomendación**: centralizar una función auxiliar `validarPeriodTributario(perTributario string)` y aplicarla antes de cualquier consumo a SUNAT. Añadir validaciones para `numRuc` y `codCar` en los controladores relacionados con exclusiones y ajustes posteriores.
+
+## 2. Procesos críticos (flujos mínimos y generación de registros)
+- **Situación**: el plan de generación correlativa se implementó recientemente (`COMPRAS/controllers/generacion_controller.go`, archivo nuevo). Aun así, el manual insiste en evitar comprobantes duplicados antes del paso final y en notificar con el `numTicket` (p. 13‑16). Actualmente se llama al servicio y se retorna el ticket, pero no hay un paso previo para verificar duplicados existentes (por ejemplo, comparando la propuesta con los preliminares previos). Además, los reportes estatales (estadístico, CAR, cumplimiento) se descargan a demanda pero el manual recomienda generar un reporte de cumplimiento resumido para cada RCE (p. 16).
+- **Recomendación**: ampliar `GenerarRegistroCorrelativoSUNAT` para (a) recibir una lista opcional de `codCar` y verificar inconsistencias antes de invocar a SUNAT, (b) documentar los pasos necesarios para consolidar los archivos generados (constancias, xml, reportes). Registrar en `docs/analisis/flujo-generacion.md` la secuencia recomendada y los endpoints complementarios (`/constancia-recepcion`, `/reporte-cumplimiento`).
+
+## 3. Reportes adicionales y monitoreo de tickets
+- **Situación**: aunque existen endpoints para descargar constancias y reportes (`VENTAS/controllers.DescargarReporteCasillas`, `COMPRAS/controllers.DescargarReporteCumplimiento`, etc.), falta un resumen unificado que reproduzca la pantalla "Información de Gestión" (p. 16‑20 del manual práctico) y la comparación de registros vs. propuesta (aunque ahora hay endpoint nuevo de comparación, no publica un reporte persistido). Tampoco se documenta claramente cómo usar el ticket para descargar el archivo resultante.
+- **Recomendación**: crear un documento `docs/analisis/reportes-gestion.md` que liste qué endpoint usar para cada reporte (constancias, estadísticos, exportadores, CAR) y señalar qué parámetros faltan (por ejemplo `codOrigenEnvio` en algunos casos). También proponer un script o endpoint adicional que englobe la consulta de estado del ticket y la descarga del archivo si el estado es `Terminado`.
+
+## 4. Importaciones masivas vs. manuales (tipo de cambio, ajustes posteriores)
+- **Situación**: el manual de ventas dedica secciones enteras a la importación masiva (tipo de cambio, ajustes posteriores) y a la carga de datos complementarios. En el código Go, las funciones que cargan archivos (por ejemplo, `COMPRAS/services.CargarAjustesPosterioresSUNAT`) sólo aceptan metadata codificada en base64 y no permiten un endpoint `GET`/`POST` para verificar el estado del ticket de upload. Tampoco hay un controlador que muestre el registro de tickets generados por un upload masivo.
+- **Recomendación**: exponer en la API un endpoint adicional (por ejemplo `GET /api/sunat/compras/tickets/ajustes`) que consulte el estado del ticket devuelto por los uploads masivos. Documentar en `docs/analisis/ajustes-masivos.md` cómo se debe usar cada endpoint y qué data se necesita (nombres de archivos, codLibro, numTicket).
+
+## 5. Documentación y trazabilidad
+- **Situación**: no existe una única guía que conecte cada manual con los archivos Go relevantes; hasta ahora hay el resumen de manuales y el mapeo, pero faltan los pasos secuenciales que una implementación real debe ejecutar (por ejemplo, aceptar propuesta → importar ajustes → registrar preliminar → generar registro). Esta traza es vital para garantizar alineamiento completo.
+- **Recomendación**: crear `docs/analisis/flujo-cumplimiento.md` que liste los pasos mínimos para presentar un período (RVIE y RCE) y cite los endpoints exactos/orden en que deben invocarse. Esto sirve como referencia para futuras pruebas y para contrastar qué sigue faltando.
+
+> Cada recomendación debe materializarse antes de cerrar el plan: añadir validaciones, extender el flujo correlativo y documentar los reportes/tickets según se indica arriba.
